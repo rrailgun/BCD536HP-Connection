@@ -14,6 +14,8 @@ docker compose up -d --build
 
 Open `http://<host-ip>:8080`. The API listens on `127.0.0.1:8000`; the frontend proxies API, WebSocket, and audio traffic. The containers use Linux host networking so the scanner can send audio to its negotiated UDP port.
 
+Open `http://<host-ip>:8080/accessible` for a simplified, screen-reader-friendly audio player. Tab between Play/Pause and Volume. Use the arrow keys to change volume from 0 to 100 percent, then continue increasing it for up to 24 dB of audio boost.
+
 ```sh
 docker compose logs -f
 docker compose down

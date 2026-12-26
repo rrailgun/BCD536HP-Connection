@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client'
 import './style.css'
 
 const apiBase = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? ''
+const streamUrl = `${apiBase}/api/v1/audio/stream`
+const accessible = /^\/accessible\/?$/.test(window.location.pathname)
+const boostSupported = Boolean(window.AudioContext || window.webkitAudioContext) &&
+  new URL(streamUrl, window.location.origin).origin === window.location.origin
 
 function App() {
   const [audio, setAudio] = React.useState(null)
@@ -15,6 +19,9 @@ function App() {
   const gainRef = React.useRef(null)
   const [boost, setBoost] = React.useState(0)
   const [boostError, setBoostError] = React.useState('')
+  const [volume, setVolume] = React.useState(100)
+  const [playRequested, setPlayRequested] = React.useState(false)
+  const [playing, setPlaying] = React.useState(false)
 
   function enableBoost() {
     if (new URL(`${apiBase}/api/v1/audio/stream`, window.location.origin).origin !== window.location.origin) {
@@ -48,6 +55,47 @@ function App() {
     setBoost(value)
     if (gainRef.current) gainRef.current.gain.setTargetAtTime(10 ** (value / 20), audioContextRef.current.currentTime, 0.02)
   }
+
+  function changeVolume(event) {
+    const value = Number(event.target.value)
+    setVolume(value)
+    playerRef.current.volume = Math.min(value, 100) / 100
+    const gainDb = Math.max(0, value - 100)
+    setBoost(gainDb)
+    if (gainRef.current) gainRef.current.gain.setTargetAtTime(10 ** (gainDb / 20), audioContextRef.current.currentTime, 0.02)
+  }
+
+  function togglePlayback() {
+    const player = playerRef.current
+    if (wantsPlayback.current) {
+      wantsPlayback.current = false
+      reconnecting.current = false
+      window.clearTimeout(retryTimer.current)
+      retryTimer.current = null
+      setPlayRequested(false)
+      setPlaying(false)
+      setPlaybackMessage('')
+      player.pause()
+      player.load()
+      return
+    }
+    wantsPlayback.current = true
+    setPlayRequested(true)
+    setPlaybackMessage('Connecting audio…')
+    if (boostSupported) enableBoost()
+    player.play().catch((error) => {
+      if (!wantsPlayback.current || error.name === 'AbortError') return
+      if (error.name === 'NotAllowedError') {
+        wantsPlayback.current = false
+        setPlayRequested(false)
+        setPlaybackMessage('Press Play to resume audio.')
+        return
+      }
+      reconnecting.current = true
+      setPlaybackMessage('Reconnecting audio…')
+      retryPlayback.current?.()
+    })
+  }
   const wantsPlayback = React.useRef(false)
   const reconnecting = React.useRef(false)
   const retryTimer = React.useRef(null)
@@ -67,7 +115,7 @@ function App() {
         setPlaybackMessage('Reconnecting audio…')
         player.load()
         player.play().then(() => {
-          if (!active) return
+          if (!active || !wantsPlayback.current) return
           reconnecting.current = false
           setPlaybackMessage('')
         }).catch((error) => {
@@ -75,6 +123,8 @@ function App() {
           if (error.name === 'NotAllowedError') {
             reconnecting.current = false
             wantsPlayback.current = false
+            setPlayRequested(false)
+            setPlaying(false)
             setPlaybackMessage('Press play to resume audio.')
           } else {
             scheduleRetry()
@@ -86,6 +136,7 @@ function App() {
     retryPlayback.current = scheduleRetry
     function interrupted() {
       if (!wantsPlayback.current) return
+      setPlaying(false)
       reconnecting.current = true
       setPlaybackMessage('Reconnecting audio…')
       scheduleRetry()
@@ -156,6 +207,37 @@ function App() {
     }
   }, [])
 
+  if (accessible) {
+    const volumeText = volume <= 100 ? `${volume} percent` : `100 percent, plus ${volume - 100} decibels boost`
+    return (
+      <main className="shell accessible-player">
+        <h1>Live scanner audio</h1>
+        <audio
+          ref={playerRef}
+          hidden
+          preload="none"
+          src={streamUrl}
+          onPlaying={() => {
+            if (!wantsPlayback.current) return
+            setPlaying(true)
+            reconnecting.current = false
+            setPlaybackMessage('')
+          }}
+        />
+        <button type="button" onClick={togglePlayback}>{playRequested ? 'Pause' : 'Play'}</button>
+        <div className="accessible-volume">
+          <label htmlFor="accessible-volume">Volume</label>
+          <input id="accessible-volume" type="range" min="0" max={boostSupported ? 124 : 100} step="1"
+            value={volume} aria-valuetext={volumeText} aria-describedby="volume-help" onChange={changeVolume} />
+          <span aria-hidden="true">{volumeText}</span>
+          <p id="volume-help">Use the arrow keys to adjust volume. {boostSupported ? 'Above 100 percent adds up to 24 decibels of boost.' : 'Audio boost is unavailable.'}</p>
+        </div>
+        <p role="status">{playbackMessage || (playing ? 'Playing' : audio?.audio_connected === false ? 'Paused. Audio unavailable.' : 'Paused')}</p>
+        {boostError && <p role="alert">{boostError}</p>}
+      </main>
+    )
+  }
+
   return (
     <main className="shell">
       {error && <p role="alert" className="error">{error}</p>}
@@ -205,7 +287,7 @@ function App() {
             controls
             preload="none"
             aria-label="Live scanner audio"
-            src={`${apiBase}/api/v1/audio/stream`}
+            src={streamUrl}
             onPlay={() => { wantsPlayback.current = true; enableBoost() }}
             onPause={(event) => {
               if (reconnecting.current || event.currentTarget.ended || event.currentTarget.error) return
@@ -244,4 +326,5 @@ function App() {
   )
 }
 
+if (accessible) document.title = 'Live Scanner Audio'
 createRoot(document.getElementById('root')).render(<App />)

@@ -114,3 +114,23 @@ audio { display: block; width: 100%; height: 44px; }
 .boost-control { display: flex; align-items: center; gap: 12px; margin-top: 14px; color: #b9c4ba; font-size: 12px; }
 .boost-control input { flex: 1; min-width: 0; accent-color: #a8d980; }
 .boost-control output { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+
+.accessible-player { font-size: 18px; line-height: 1.5; }
+.accessible-player h1 { font-size: 28px; margin-bottom: 24px; }
+.accessible-player audio[hidden] { display: none; }
+.accessible-player button {
+  font: inherit;
+  font-weight: 600;
+  padding: 12px 30px;
+  min-width: 120px;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  background: #a8d980;
+  color: #121714;
+  cursor: pointer;
+}
+.accessible-volume { margin-top: 24px; }
+.accessible-volume label { display: block; font-weight: 600; }
+.accessible-volume input { display: block; width: 100%; min-height: 44px; margin: 4px 0; accent-color: #a8d980; }
+.accessible-volume p { margin-top: 8px; }
+.accessible-player :focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
