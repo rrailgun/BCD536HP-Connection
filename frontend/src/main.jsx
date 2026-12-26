@@ -11,6 +11,43 @@ function App() {
   const [error, setError] = React.useState('')
   const [playbackMessage, setPlaybackMessage] = React.useState('')
   const playerRef = React.useRef(null)
+  const audioContextRef = React.useRef(null)
+  const gainRef = React.useRef(null)
+  const [boost, setBoost] = React.useState(1)
+  const [boostError, setBoostError] = React.useState('')
+
+  function enableBoost() {
+    if (new URL(`${apiBase}/api/v1/audio/stream`, window.location.origin).origin !== window.location.origin) {
+      setBoostError('Audio boost requires the frontend and API to share an origin.')
+      return
+    }
+    const AudioContext = window.AudioContext || window.webkitAudioContext
+    if (!AudioContext) {
+      setBoostError('Audio boost is unavailable in this browser.')
+      return
+    }
+    try {
+      if (!audioContextRef.current) {
+        const context = new AudioContext()
+        const gain = context.createGain()
+        const source = context.createMediaElementSource(playerRef.current)
+        source.connect(gain)
+        gain.connect(context.destination)
+        gain.gain.value = boost
+        audioContextRef.current = context
+        gainRef.current = gain
+      }
+      audioContextRef.current.resume().catch(() => setBoostError('Audio boost could not start.'))
+    } catch {
+      setBoostError('Audio boost is unavailable in this browser.')
+    }
+  }
+
+  function changeBoost(event) {
+    const value = Number(event.target.value)
+    setBoost(value)
+    if (gainRef.current) gainRef.current.gain.value = value
+  }
   const wantsPlayback = React.useRef(false)
   const reconnecting = React.useRef(false)
   const retryTimer = React.useRef(null)
@@ -169,7 +206,7 @@ function App() {
             preload="none"
             aria-label="Live scanner audio"
             src={`${apiBase}/api/v1/audio/stream`}
-            onPlay={() => { wantsPlayback.current = true }}
+            onPlay={() => { wantsPlayback.current = true; enableBoost() }}
             onPause={(event) => {
               if (reconnecting.current || event.currentTarget.ended || event.currentTarget.error) return
               wantsPlayback.current = false
@@ -180,6 +217,12 @@ function App() {
               event.currentTarget.load()
             }}
           />
+          <div className="boost-control">
+            <label htmlFor="audio-boost">Audio boost</label>
+            <input id="audio-boost" type="range" min="1" max="4" step="0.25" value={boost} onChange={changeBoost} />
+            <output htmlFor="audio-boost">{boost.toFixed(2).replace(/\.?0+$/, '')}×</output>
+          </div>
+          {boostError && <p className="playback-message" role="status">{boostError}</p>}
           {playbackMessage && <p className="playback-message" role="status">{playbackMessage}</p>}
         </div>
       </section>
