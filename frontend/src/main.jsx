@@ -1,0 +1,190 @@
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import './style.css'
+
+const apiBase = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? ''
+
+function App() {
+  const [audio, setAudio] = React.useState(null)
+  const [display, setDisplay] = React.useState(null)
+  const [history, setHistory] = React.useState([])
+  const [error, setError] = React.useState('')
+  const [playbackMessage, setPlaybackMessage] = React.useState('')
+  const playerRef = React.useRef(null)
+  const wantsPlayback = React.useRef(false)
+  const reconnecting = React.useRef(false)
+  const retryTimer = React.useRef(null)
+  const audioAvailable = React.useRef(false)
+  const retryPlayback = React.useRef(null)
+
+  React.useEffect(() => {
+    let active = true
+    const player = playerRef.current
+
+    function scheduleRetry() {
+      if (!active || !wantsPlayback.current || !audioAvailable.current || retryTimer.current) return
+      retryTimer.current = window.setTimeout(() => {
+        retryTimer.current = null
+        if (!active || !wantsPlayback.current || !audioAvailable.current) return
+        reconnecting.current = true
+        setPlaybackMessage('Reconnecting audio…')
+        player.load()
+        player.play().then(() => {
+          if (!active) return
+          reconnecting.current = false
+          setPlaybackMessage('')
+        }).catch((error) => {
+          if (!active || !wantsPlayback.current) return
+          if (error.name === 'NotAllowedError') {
+            reconnecting.current = false
+            wantsPlayback.current = false
+            setPlaybackMessage('Press play to resume audio.')
+          } else {
+            scheduleRetry()
+          }
+        })
+      }, 2000)
+    }
+
+    retryPlayback.current = scheduleRetry
+    function interrupted() {
+      if (!wantsPlayback.current) return
+      reconnecting.current = true
+      setPlaybackMessage('Reconnecting audio…')
+      scheduleRetry()
+    }
+    player.addEventListener('ended', interrupted)
+    player.addEventListener('error', interrupted)
+    return () => {
+      active = false
+      retryPlayback.current = null
+      window.clearTimeout(retryTimer.current)
+      retryTimer.current = null
+      player.removeEventListener('ended', interrupted)
+      player.removeEventListener('error', interrupted)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    audioAvailable.current = audio?.audio_connected === true
+    if (audio?.audio_connected === false && wantsPlayback.current) {
+      reconnecting.current = true
+      setPlaybackMessage('Reconnecting audio…')
+    }
+    if (audioAvailable.current && reconnecting.current) retryPlayback.current?.()
+  }, [audio?.audio_connected])
+
+  React.useEffect(() => {
+    let active = true
+    let socket
+    let timer
+    function connect() {
+      const url = new URL(`${apiBase}/api/v1/scanner/state`, window.location.origin)
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+      socket = new WebSocket(url)
+      socket.onmessage = (event) => {
+        if (!active) return
+        const state = JSON.parse(event.data)
+        setAudio(state.audio)
+        setDisplay(state.display)
+        setHistory(state.history ?? [])
+        setError('')
+      }
+      socket.onclose = () => {
+        if (!active) return
+        setAudio(null)
+        setDisplay(null)
+        setError('Reconnecting to the API…')
+        timer = window.setTimeout(connect, 3000)
+      }
+      socket.onerror = () => socket.close()
+    }
+    connect()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      socket?.close()
+    }
+  }, [])
+
+  return (
+    <main className="shell">
+      {error && <p role="alert" className="error">{error}</p>}
+      <section className="console" aria-label="Scanner console">
+        <div className="console-heading">
+          <h1><span>Uniden</span> BCD536HP</h1>
+          <span className={`connection ${display?.connected ? 'online' : ''}`}>
+            <i />{display?.connected ? 'Connected' : 'Offline'}
+          </span>
+        </div>
+        <div className="display-bezel">
+          <div className="radio-lcd" aria-label="Live scanner display">
+            {display?.connected
+              ? display.lines.map((line, index) => <div key={index}>{line || ' '}</div>)
+              : <div className="display-placeholder">Scanner display offline</div>}
+          </div>
+        </div>
+        <div className="radio-metrics">
+          <div className="metric">
+            <span>Frequency</span>
+            <strong>{display?.frequency?.trim() || '—'}</strong>
+          </div>
+          <div className="metric">
+            <span>Signal</span>
+            <div className="signal-bars" aria-label={display?.signal == null ? 'Signal unavailable' : `Signal ${display.signal} of 5`}>
+              {[1, 2, 3, 4, 5].map(level => <i key={level} className={level <= (display?.signal ?? 0) ? 'filled' : ''} />)}
+              <span className="signal-value">{display?.signal == null ? '—' : `${display.signal}/5`}</span>
+            </div>
+          </div>
+          <div className="metric">
+            <span>Receive status</span>
+            <strong className={display?.receiving ? 'receiving' : ''}>{display?.receiving === true ? 'Receiving' : display?.receiving === false ? 'Muted' : '—'}</strong>
+          </div>
+        </div>
+        <div className="playback">
+          <div className="playback-header">
+            <h2>Live audio</h2>
+            <div className="status" role="status">
+              <span className={`connection ${audio?.audio_connected ? 'online' : ''}`}>
+                <i />{audio?.audio_connected ? 'Available' : 'Offline'}
+              </span>
+              {audio && <span className="listener-count">{audio.listeners} {audio.listeners === 1 ? 'listener' : 'listeners'}</span>}
+            </div>
+          </div>
+          <audio
+            ref={playerRef}
+            controls
+            preload="none"
+            aria-label="Live scanner audio"
+            src={`${apiBase}/api/v1/audio/stream`}
+            onPlay={() => { wantsPlayback.current = true }}
+            onPause={(event) => {
+              if (reconnecting.current || event.currentTarget.ended || event.currentTarget.error) return
+              wantsPlayback.current = false
+              window.clearTimeout(retryTimer.current)
+              retryTimer.current = null
+              setPlaybackMessage('')
+            }}
+          />
+          {playbackMessage && <p className="playback-message" role="status">{playbackMessage}</p>}
+        </div>
+      </section>
+      <section className="console history" aria-label="Recent transmissions">
+        <h2>Recent transmissions</h2>
+        {history.length === 0
+          ? <p className="empty-history">No transmissions received yet.</p>
+          : <ul>{history.map((entry, index) => (
+              <li key={`${entry.started_at}-${index}`}>
+                <div>
+                  <strong>{entry.channel || entry.talkgroup || entry.frequency || 'Unknown channel'}</strong>
+                  <span>{[entry.department, entry.frequency].filter(Boolean).join(' · ')}</span>
+                </div>
+                <time dateTime={entry.started_at}>{new Date(entry.started_at).toLocaleTimeString()}</time>
+              </li>
+            ))}</ul>}
+      </section>
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')).render(<App />)
