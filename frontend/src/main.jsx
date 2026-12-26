@@ -53,6 +53,17 @@ function App() {
       setPlaybackMessage('Reconnecting audio…')
       scheduleRetry()
     }
+    function stayLive() {
+      if (!wantsPlayback.current || reconnecting.current || player.paused || !player.buffered.length) return
+      const liveEdge = player.buffered.end(player.buffered.length - 1)
+      if (liveEdge - player.currentTime <= 8) return
+      try {
+        player.currentTime = Math.max(player.buffered.start(player.buffered.length - 1), liveEdge - 1)
+      } catch {
+        interrupted()
+      }
+    }
+    player.addEventListener('timeupdate', stayLive)
     player.addEventListener('ended', interrupted)
     player.addEventListener('error', interrupted)
     return () => {
@@ -60,6 +71,7 @@ function App() {
       retryPlayback.current = null
       window.clearTimeout(retryTimer.current)
       retryTimer.current = null
+      player.removeEventListener('timeupdate', stayLive)
       player.removeEventListener('ended', interrupted)
       player.removeEventListener('error', interrupted)
     }
@@ -164,6 +176,8 @@ function App() {
               window.clearTimeout(retryTimer.current)
               retryTimer.current = null
               setPlaybackMessage('')
+              // Close the live request while paused so it cannot buffer old audio.
+              event.currentTarget.load()
             }}
           />
           {playbackMessage && <p className="playback-message" role="status">{playbackMessage}</p>}
