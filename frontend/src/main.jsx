@@ -13,7 +13,7 @@ function App() {
   const playerRef = React.useRef(null)
   const audioContextRef = React.useRef(null)
   const gainRef = React.useRef(null)
-  const [boost, setBoost] = React.useState(1)
+  const [boost, setBoost] = React.useState(0)
   const [boostError, setBoostError] = React.useState('')
 
   function enableBoost() {
@@ -33,7 +33,7 @@ function App() {
         const source = context.createMediaElementSource(playerRef.current)
         source.connect(gain)
         gain.connect(context.destination)
-        gain.gain.value = boost
+        gain.gain.value = 10 ** (boost / 20)
         audioContextRef.current = context
         gainRef.current = gain
       }
@@ -46,7 +46,7 @@ function App() {
   function changeBoost(event) {
     const value = Number(event.target.value)
     setBoost(value)
-    if (gainRef.current) gainRef.current.gain.value = value
+    if (gainRef.current) gainRef.current.gain.setTargetAtTime(10 ** (value / 20), audioContextRef.current.currentTime, 0.02)
   }
   const wantsPlayback = React.useRef(false)
   const reconnecting = React.useRef(false)
@@ -219,8 +219,8 @@ function App() {
           />
           <div className="boost-control">
             <label htmlFor="audio-boost">Audio boost</label>
-            <input id="audio-boost" type="range" min="1" max="4" step="0.25" value={boost} onChange={changeBoost} />
-            <output htmlFor="audio-boost">{boost.toFixed(2).replace(/\.?0+$/, '')}×</output>
+            <input id="audio-boost" type="range" min="0" max="24" step="1" value={boost} onChange={changeBoost} />
+            <output htmlFor="audio-boost">+{boost} dB</output>
           </div>
           {boostError && <p className="playback-message" role="status">{boostError}</p>}
           {playbackMessage && <p className="playback-message" role="status">{playbackMessage}</p>}
